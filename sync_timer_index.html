@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Sync Timer (3:00 → −3:00)</title>
+
+<!-- Gratis stencil-achtig lettertype (lijkt op Butler Stencil) -->
+<link href="https://fonts.googleapis.com/css2?family=Stardos+Stencil:wght@400;700&display=swap" rel="stylesheet">
+
+<style>
+  :root{
+    --bg:#000;         /* zwart */
+    --fg:#fff;         /* wit */
+    --muted:#bdbdbd;   /* grijs */
+    --accent:#ffffff;  /* witte accenten */
+  }
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--fg)}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+  .wrap{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px}
+  .clock{
+    font-family:"Stardos Stencil", Georgia, serif;
+    font-weight:700;
+    font-size:clamp(56px,16vw,180px);
+    letter-spacing:0.02em;
+    line-height:1;
+    text-align:center;
+    color:var(--fg);
+  }
+  .sub{color:var(--muted);font-size:14px;text-align:center}
+  .controls{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  button{
+    background:transparent;
+    border:2px solid rgba(255,255,255,0.3);
+    color:var(--fg);
+    padding:10px 14px;border-radius:12px;
+    font-weight:700; cursor:pointer
+  }
+  button.primary{border-color:var(--accent)}
+  input[type="number"]{
+    width:90px;padding:10px;border-radius:10px;
+    border:2px solid rgba(255,255,255,0.2);
+    background:#0a0a0a;color:var(--fg);font-weight:700
+  }
+  .pill{background:#0c0c0c;padding:8px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);color:var(--muted)}
+  .status{font-size:13px;color:var(--muted)}
+  code{background:#0c0c0c;border:1px solid #1a1a1a;padding:2px 6px;border-radius:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div style="display:flex;gap:12px;align-items:center">
+    <div class="pill">Room: <span id="roomId">room-demo</span></div>
+    <div class="status" id="syncStatus">offline</div>
+  </div>
+
+  <div class="clock" id="timeDisplay">03:00</div>
+  <div class="sub" id="subText">Aftellen van 3:00 → −3:00 (negatief doorlopen ingeschakeld)</div>
+
+  <div id="uiContainer"></div>
+  <div class="sub">Bedienen vanaf ander device: open dezelfde URL met <code>?mode=controller</code>. Meerdere timers via <code>?room=naam</code>.</div>
+</div>
+
+<script type="module">
+/* ===========================
+   Sync timer with Firebase Realtime DB
+   - Start: +180s (3:00)
+   - Loopt door tot −180s (−3:00)
+   - MODE: ?mode=controller of display (default)
+   - ROOM: ?room=naam (default: room-demo)
+   =========================== */
+const qs = (k, d) => new URLSearchParams(location.search).get(k) || d;
+const ROOM = qs('room','room-demo');
+const MODE = qs('mode','display');
+document.getElementById('roomId').textContent = ROOM;
+
+function fmtTime(secs){
+  const sign = secs < 0 ? '−' : ''; // echte min-teken
+  const s = Math.abs(Math.round(secs));
+  const mm = Math.floor(s/60);
+  const ss = s % 60;
+  return sign + String(mm).padStart(1,'0') + ':' + String(ss).padStart(2,'0');
+}
+
+const START_SECONDS = 180;  // 3:00
+const MIN_SECONDS   = -180; // −3:00
+
+let state = { time: START_SECONDS, running: false, lastUpdate: Date.now() };
+let lastPerf = performance.now();
+
+function render(){
+  const t = document.getElementById('timeDisplay');
+  t.textContent = fmtTime(state.time);
+  t.style.opacity = state.time < 0 ? 0.92 : 1;
+  document.getElementById('subText').textContent =
+    (state.running ? 'loopt' : 'gestopt') + ' · ' + (state.time <= 0 ? 'negatief' : 'positief');
+}
+
+function loop(){
+  const now = performance.now();
+  const dt = (now - lastPerf)/1000;
+  lastPerf = now;
+  if(state.running){
+    state.time -= dt;
+    if(state.time < MIN_SECONDS) state.time = MIN_SECONDS;
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+
+/* ---------- Firebase ---------- */
+import { initializeApp } from "https://www.gstatic.com/firebasejs/9.24.0/firebase-app.js";
+import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/9.24.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDJJ70HtoCBy6MfJ8Lv62QeY__3PZgg9mY",
+  authDomain: "timer-c2aa5.firebaseapp.com",
+  projectId: "timer-c2aa5",
+  storageBucket: "timer-c2aa5.firebasestorage.app",
+  messagingSenderId: "909068999829",
+  appId: "1:909068999829:web:82adfdb6ab538fa82b8f9c",
+  measurementId: "G-SS0HFWJZ6H"
+};
+
+let db, roomRef;
+
+async function initFirebase(){
+  if(!firebaseConfig.apiKey){
+    document.getElementById('syncStatus').textContent = '⚠️ voeg firebaseConfig toe';
+    return;
+  }
+  const app = initializeApp(firebaseConfig);
+  db = getDatabase(app);
+  roomRef = ref(db, 'timers/' + ROOM);
+
+  onValue(roomRef, snap => {
+    const v = snap.val();
+    if(!v){
+      // Eerste keer: initialiseer in DB
+      if(MODE === 'controller'){
+        set(roomRef, { time: START_SECONDS, running: false, lastUpdate: Date.now() });
+      }
+      document.getElementById('syncStatus').textContent = 'wachten op data…';
+      return;
+    }
+    state.time = typeof v.time === 'number' ? v.time : START_SECONDS;
+    state.running = !!v.running;
+    state.lastUpdate = v.lastUpdate || Date.now();
+    document.getElementById('syncStatus').textContent = 'gesynchroniseerd';
+    render();
+  });
+}
+
+async function pushState(){
+  if(!roomRef) return;
+  try{
+    await set(roomRef, { time: state.time, running: state.running, lastUpdate: Date.now() });
+    document.getElementById('syncStatus').textContent = 'gesynchroniseerd';
+  }catch(e){
+    document.getElementById('syncStatus').textContent = 'sync fout';
+    console.error(e);
+  }
+}
+
+/* ---------- UI ---------- */
+const ui = document.getElementById('uiContainer');
+if(MODE === 'controller'){
+  ui.innerHTML = `
+    <div class="controls">
+      <button id="start" class="primary">Start</button>
+      <button id="pause">Pauze</button>
+      <button id="reset">Reset</button>
+      <input id="secs" type="number" value="180" step="1" />
+      <button id="set">Stel in</button>
+    </div>
+  `;
+  document.getElementById('start').onclick = async ()=>{ state.running = true; await pushState(); };
+  document.getElementById('pause').onclick = async ()=>{ state.running = false; await pushState(); };
+  document.getElementById('reset').onclick = async ()=>{ state.time = START_SECONDS; state.running = false; await pushState(); };
+  document.getElementById('set').onclick = async ()=>{
+    let v = Number(document.getElementById('secs').value) || START_SECONDS;
+    if(v > START_SECONDS) v = START_SECONDS;
+    if(v < MIN_SECONDS) v = MIN_SECONDS;
+    state.time = v; state.running = false; await pushState();
+  };
+} else {
+  ui.innerHTML = `<div class="sub">Mode: display — open <code>?mode=controller</code> op een tweede apparaat om te bedienen.</div>`;
+}
+
+/* ---------- Start ---------- */
+render();
+loop();
+initFirebase();
+</script>
+</body>
+</html>
