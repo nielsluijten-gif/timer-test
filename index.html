@@ -17,12 +17,12 @@
     line-height:1;
     color:#fff;
   }
-  .controls{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:20px}
+  .controls{display:flex;flex-direction:column;gap:12px;margin-top:30px;width:200px}
   button{
-    background:transparent;border:2px solid #fff;color:#fff;
-    padding:10px 16px;border-radius:12px;font-weight:700;cursor:pointer
+    background:#111;border:2px solid #fff;color:#fff;
+    padding:12px;border-radius:8px;font-weight:700;cursor:pointer;width:100%
   }
-  input{width:90px;padding:10px;background:#111;border:1px solid #444;color:#fff;border-radius:8px}
+  input{width:100%;padding:10px;background:#111;border:1px solid #444;color:#fff;border-radius:8px;text-align:center}
 </style>
 </head>
 <body>
@@ -86,16 +86,20 @@ const ui=document.getElementById('uiContainer');
 if(MODE==='controller'){
   ui.innerHTML=`
     <div class="controls">
-      <button id="start">Start</button>
-      <button id="pause">Pauze</button>
-      <button id="reset">Reset</button>
+      <button id="start">▶ Start</button>
+      <button id="pause">⏸ Pauze</button>
+      <button id="reset">⏹ Reset</button>
       <input id="secs" type="number" value="180" step="1" />
-      <button id="set">Stel in</button>
+      <button id="set">⏱ Stel tijd in</button>
     </div>`;
   document.getElementById('start').onclick=()=>{state.running=true;pushState();};
   document.getElementById('pause').onclick=()=>{state.running=false;pushState();};
   document.getElementById('reset').onclick=()=>{state.time=START;state.running=false;pushState();};
-  document.getElementById('set').onclick=()=>{let v=Number(document.getElementById('secs').value)||START;if(v>START)v=START;if(v<MIN)v=MIN;state.time=v;state.running=false;pushState();};
+  document.getElementById('set').onclick=()=>{
+    let v=Number(document.getElementById('secs').value)||START;
+    if(v>START)v=START;if(v<MIN)v=MIN;
+    state.time=v;state.running=false;pushState();
+  };
 }
 
 render(); loop(); initFirebase();
